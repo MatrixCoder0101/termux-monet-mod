@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,8 +26,7 @@ import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -71,9 +71,12 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsCompat.Type;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 import java.util.Arrays;
@@ -259,20 +262,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         content.setOnApplyWindowInsetsListener((v, insets) -> {
             WindowInsetsCompat insetsCompat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
             mNavBarHeight = insetsCompat.getInsets(Type.systemBars()).bottom;
+            applyDrawerInsets(insetsCompat);
             return insetsCompat.toWindowInsets();
         });
-        if (mProperties.isUsingFullScreen()) {
-            WindowInsetsController insetsController = getWindow().getInsetsController();
-            if (insetsController != null) {
-                insetsController.hide(WindowInsets.Type.statusBars());
-                insetsController.hide(WindowInsets.Type.navigationBars());
-            }
-        }
         // Must be done every time activity is created in order to registerForActivityResult,
         // Even if the logic of launching is based on user input.
         setBackgroundManager();
         setTermuxTerminalViewAndClients();
         setTerminalToolbarView(savedInstanceState);
+        if (mProperties.isUsingFullScreen())
+            setFullScreenMode();
         setSettingsButtonView();
         setNewSessionButtonView();
         setToggleKeyboardView();
@@ -362,6 +361,83 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // notification with the crash details if it did
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
         mIsOnResumeAfterOnCreate = false;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Some devices (Realme, MIUI) bring the system bars back when the window regains focus,
+        // so hide them again.
+        if (hasFocus && !mIsInvalidState && mProperties != null && mProperties.isUsingFullScreen())
+            hideSystemBars();
+    }
+
+    /**
+     * Draw the terminal edge to edge and hide the system bars when the `fullscreen` property is
+     * enabled in `termux.properties`. The terminal also extends into the display cutout (notch)
+     * area instead of being letterboxed around it.
+     */
+    private void setFullScreenMode() {
+        Window window = getWindow();
+
+        // Draw behind the display cutout instead of letting the system letterbox the window.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(attributes);
+        }
+
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            window.setNavigationBarContrastEnforced(false);
+
+        // Do not let the root view reserve space for the system bars or the display cutout.
+        mTermuxActivityRootView.setFitsSystemWindows(false);
+
+        // The 3dp margins in activity_termux.xml are meant for the inset layout, drop them so that
+        // the terminal reaches the screen edges.
+        if (mTerminalView != null) {
+            ViewGroup.MarginLayoutParams params =
+                (ViewGroup.MarginLayoutParams) mTerminalView.getLayoutParams();
+            params.setMargins(0, 0, 0, 0);
+            mTerminalView.setLayoutParams(params);
+        }
+
+        hideSystemBars();
+    }
+
+    /**
+     * Hide the status and navigation bars. They are shown transiently when the user swipes them in
+     * and hidden again once the transient bars time out.
+     */
+    private void hideSystemBars() {
+        WindowInsetsControllerCompat insetsController =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (insetsController == null)
+            return;
+        insetsController.setSystemBarsBehavior(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        insetsController.hide(Type.systemBars());
+    }
+
+    /**
+     * Keep the left drawer content clear of the status bar and the display cutout when the terminal
+     * is drawn edge to edge.
+     */
+    private void applyDrawerInsets(@NonNull WindowInsetsCompat insets) {
+        if (mProperties == null || !mProperties.isUsingFullScreen())
+            return;
+        View leftDrawer = findViewById(R.id.left_drawer);
+        if (leftDrawer == null)
+            return;
+        Insets insetsToApply = insets.getInsets(Type.systemBars() | Type.displayCutout());
+        if (leftDrawer.getPaddingLeft() == insetsToApply.left &&
+            leftDrawer.getPaddingTop() == insetsToApply.top)
+            return;
+        leftDrawer.setPadding(insetsToApply.left, insetsToApply.top,
+            leftDrawer.getPaddingRight(), leftDrawer.getPaddingBottom());
     }
 
     private void configureViewVisibility(int viewId, boolean isVisible) {
