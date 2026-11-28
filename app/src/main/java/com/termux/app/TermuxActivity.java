@@ -432,7 +432,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         View leftDrawer = findViewById(R.id.left_drawer);
         if (leftDrawer == null)
             return;
-        Insets insetsToApply = insets.getInsets(Type.systemBars() | Type.displayCutout());
+        // Use the insets ignoring visibility: the status bar and cutout stay reserved for the
+        // drawer content even while the bars are hidden.
+        Insets insetsToApply =
+            insets.getInsetsIgnoringVisibility(Type.systemBars() | Type.displayCutout());
         if (leftDrawer.getPaddingLeft() == insetsToApply.left &&
             leftDrawer.getPaddingTop() == insetsToApply.top)
             return;
